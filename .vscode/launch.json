@@ -1,0 +1,40 @@
+{
+    // Use IntelliSense to learn about possible attributes.
+    // Hover to view descriptions of existing attributes.
+    // For more information, visit: https://go.microsoft.com/fwlink/?linkid=830387
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "Remote Debug",
+            "type": "cppdbg",
+            "request": "launch",
+            "program": "${workspaceFolder}/src/openocd", // 替换为你的程序路径
+            "args": ["-f", "vm.cfg"],
+            "stopAtEntry": false,
+            "cwd": "${workspaceFolder}",
+            "environment": [],
+            "externalConsole": false,
+            "MIMode": "gdb",
+            "miDebuggerServerAddress": "198.18.39.39:9999", // 远程主机的IP地址和端口
+            "miDebuggerPath": "/usr/bin/gdb", // 本地gdb路径
+            "setupCommands": [
+                {
+                    "description": "Enable pretty-printing for gdb",
+                    "text": "-enable-pretty-printing",
+                    "ignoreFailures": true
+                }
+            ],
+            "preLaunchTask": "",
+            "postDebugTask": "",
+            "logging": {
+                "engineLogging": true
+            },
+            "pipeTransport": {
+                "pipeCwd": "",
+                "pipeProgram": "ssh",
+                "pipeArgs": ["root@198.18.39.39"], // 替换为你的远程主机用户名和IP地址
+                "debuggerPath": "/usr/bin/gdb" // 远程主机上的gdb路径
+            },
+        }
+    ]
+}
