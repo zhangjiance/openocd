@@ -18,6 +18,8 @@
 #include "rtos_standard_stackings.h"
 #include "target/armv7m.h"
 #include "target/cortex_m.h"
+#include "target/armv7a.h"
+#include "target/cortex_a.h"
 
 #define FREERTOS_MAX_PRIORITIES	63
 
@@ -25,6 +27,32 @@
  * you WILL need to edit more if you actually attempt to target a 8/16/64
  * bit target!
  */
+
+static const struct stack_register_offset freertos_tda4_r5_stack_offsets[] = {
+	{ 0,  0x08, 32 },		/* r0  (a1)   */
+	{ 1,  0x0C, 32 },		/* r1  (a2)  */
+	{ 2,  0x10, 32 },		/* r2  (a3)  */
+	{ 3,  0x14, 32 },		/* r3  (a4)  */
+	{ 4,  0x18, 32 },		/* r4  (v1)  */
+	{ 5,  0x1C, 32 },		/* r5  (v2)  */
+	{ 6,  0x20, 32 },		/* r6  (v3)  */
+	{ 7,  0x24, 32 },		/* r7  (v4)  */
+	{ 8,  0x28, 32 },		/* r8  (a1)  */
+	{ 9,  0x2C, 32 },		/* r9  (sb)  */
+	{ 10, 0x30, 32 },		/* r10 (sl) */
+	{ 11, 0x34, 32 },		/* r11 (fp) */
+	{ 12, 0x38, 32 },		/* r12 (ip) */
+	{ 13, -2,   32 },		/* sp   */
+	{ 14, 0x3C, 32 },		/* lr   */
+	{ 15, 0x40, 32 },		/* pc   */
+	{ 25, 0x44, 32 },		/* CSPR */
+};
+const struct rtos_register_stacking freertos_tda4_r5_stacking = {
+	.stack_registers_size = 0x48,	/* TaskHasFPUContext, ulCriticalNesting, R0~R12, LR, PC, PSR */
+	.stack_growth_direction = -1,
+	.num_output_registers = 17,		/* R0~R12, SP, LR, PC, PSR */
+	.register_offsets = freertos_tda4_r5_stack_offsets
+};
 
 struct freertos_params {
 	const char *target_name;
@@ -55,6 +83,20 @@ static const struct freertos_params freertos_params_list[] = {
 	&rtos_standard_cortex_m3_stacking,	/* stacking_info */
 	&rtos_standard_cortex_m4f_stacking,
 	&rtos_standard_cortex_m4f_fpu_stacking,
+	},
+	{
+	"cortex_r4",			/* target_name */
+	4,						/* thread_count_width; */
+	4,						/* pointer_width; */
+	16,						/* list_next_offset; */
+	20,						/* list_width; */
+	8,						/* list_elem_next_offset; */
+	12,						/* list_elem_content_offset */
+	0,						/* thread_stack_offset; */
+	52,						/* thread_name_offset; */
+	NULL,	/* stacking_info */
+	NULL,
+	&freertos_tda4_r5_stacking,
 	},
 	{
 	"hla_target",			/* target_name */
@@ -124,6 +166,85 @@ static const struct symbols freertos_symbol_list[] = {
 	{ "xSchedulerRunning", false },
 	{ NULL, false }
 };
+
+static int freertos_tda4_r5_stack_read(struct target* target,
+                            const struct rtos_register_stacking* stacking,
+                            int64_t stack_ptr,
+                            struct rtos_reg** reg_list,
+                            int* num_regs)
+{
+	int retval;
+
+	if(stack_ptr == 0)
+	{
+		LOG_ERROR("Error: null stack pointer in thread");
+		return -5;
+	}
+
+	/* Read the stack */
+	uint8_t* stack_data = NULL;
+	uint32_t address = stack_ptr;
+	uint32_t num_fpu_regs = 0, real_stack_size = 0, ulPortTaskHasFPUContext = 0;
+
+	retval = target_read_u32(target, address, &ulPortTaskHasFPUContext);
+	if(retval != ERROR_OK) {
+		free(stack_data);
+		LOG_ERROR("Error reading ulPortTaskHasFPUContext from thread");
+		return retval;
+	}
+
+	if(ulPortTaskHasFPUContext == 1) {
+		/* (R0~R12 & LR & PC & PSR) + ulCriticalNesting + ulPortTaskHasFPUContext + S0~S31 + FPSCR */
+		num_fpu_regs = 33;
+	}
+	
+	real_stack_size = stacking->stack_registers_size + num_fpu_regs * 4;
+	stack_data = malloc(real_stack_size);
+	if(!stack_data) {
+		LOG_ERROR("Error malloc");
+		return ERROR_BUF_TOO_SMALL;
+	}
+	retval = target_read_buffer(target, address, real_stack_size, stack_data);
+	if(retval != ERROR_OK) {
+		free(stack_data);
+		LOG_ERROR("Error reading stack frame from thread");
+		return retval;
+	}
+
+	LOG_DEBUG("RTOS: Read stack frame at 0x%" PRIx32, address);
+
+#if 0
+	LOG_OUTPUT("Stack Data :");
+
+	for(i = 0; i < stacking->stack_registers_size; i++)
+		LOG_OUTPUT("%02X", stack_data[i]);
+
+	LOG_OUTPUT("\r\n");
+#endif
+
+	target_addr_t new_stack_ptr;
+	new_stack_ptr = stack_ptr + real_stack_size;
+
+	*reg_list = calloc(stacking->num_output_registers, sizeof(struct rtos_reg));
+	*num_regs = stacking->num_output_registers;
+
+	for(int i = 0; i < stacking->num_output_registers; ++i)
+	{
+		(*reg_list)[i].number = stacking->register_offsets[i].number;
+		(*reg_list)[i].size = stacking->register_offsets[i].width_bits;
+
+		int offset = stacking->register_offsets[i].offset + num_fpu_regs * 4;
+
+		if(offset == -2)
+			buf_cpy(&new_stack_ptr, (*reg_list)[i].value, (*reg_list)[i].size);
+		else if(offset != -1)
+			buf_cpy(stack_data + offset, (*reg_list)[i].value, (*reg_list)[i].size);
+	}
+
+	free(stack_data);
+	/*	LOG_OUTPUT("Output register string: %s\r\n", *hex_reg_list); */
+	return ERROR_OK;
+}
 
 /* TODO: */
 /* this is not safe for little endian yet */
@@ -438,24 +559,31 @@ static int freertos_get_thread_reg_list(struct rtos *rtos, int64_t thread_id,
 				cm4_fpu_enabled = 1;
 			}
 		}
-	}
-
-	if (cm4_fpu_enabled == 1) {
-		/* Read the LR to decide between stacking with or without FPU */
-		uint32_t lr_svc = 0;
-		retval = target_read_u32(rtos->target,
-				stack_ptr + 0x20,
-				&lr_svc);
-		if (retval != ERROR_OK) {
-			LOG_OUTPUT("Error reading stack frame from FreeRTOS thread");
-			return retval;
+		
+		if (cm4_fpu_enabled == 1) {
+			/* Read the LR to decide between stacking with or without FPU */
+			uint32_t lr_svc = 0;
+			retval = target_read_u32(rtos->target,
+					stack_ptr + 0x20,
+					&lr_svc);
+			if (retval != ERROR_OK) {
+				LOG_OUTPUT("Error reading stack frame from FreeRTOS thread");
+				return retval;
+			}
+			if ((lr_svc & 0x10) == 0)
+				return rtos_generic_stack_read(rtos->target, param->stacking_info_cm4f_fpu, stack_ptr, reg_list, num_regs);
+			else
+				return rtos_generic_stack_read(rtos->target, param->stacking_info_cm4f, stack_ptr, reg_list, num_regs);
+		} else
+			return rtos_generic_stack_read(rtos->target, param->stacking_info_cm3, stack_ptr, reg_list, num_regs);
+	} else {
+		struct armv7a_common *armv7a_target = target_to_armv7a(rtos->target);
+		if (is_armv7a(armv7a_target) && armv7a_target->is_armv7r) {
+			return freertos_tda4_r5_stack_read(rtos->target, param->stacking_info_cm4f_fpu, stack_ptr, reg_list, num_regs);
 		}
-		if ((lr_svc & 0x10) == 0)
-			return rtos_generic_stack_read(rtos->target, param->stacking_info_cm4f_fpu, stack_ptr, reg_list, num_regs);
-		else
-			return rtos_generic_stack_read(rtos->target, param->stacking_info_cm4f, stack_ptr, reg_list, num_regs);
-	} else
-		return rtos_generic_stack_read(rtos->target, param->stacking_info_cm3, stack_ptr, reg_list, num_regs);
+	}
+	
+	return -1;
 }
 
 static int freertos_get_symbol_list_to_lookup(struct symbol_table_elem *symbol_list[])
