@@ -167,6 +167,72 @@ static const struct symbols freertos_symbol_list[] = {
 	{ NULL, false }
 };
 
+
+/*******************************************************************************
+ * 	   offset = tcb_address - pxCurrentTCB
+ * 	   if offset < 0 ; threadid = offset
+ * 	   else ; threadid = offset | 0x40000000
+ * 	   so,bit 30 is used to indicate the offset is negative or positive
+ *******************************************************************************/
+static threadid_t threadid_to_tcb_address(struct rtos *rtos, threadid_t thread_id)
+{
+	symbol_address_t pxCurrentTCB_addr = 0;
+	threadid_t tcb_address = 0;
+
+	if (!rtos)
+		return 0;
+
+	if (thread_id == 0)
+		return 0;
+
+	if (rtos->symbols[FREERTOS_VAL_PX_CURRENT_TCB].address==0)
+		return 0;	
+
+	pxCurrentTCB_addr = rtos->symbols[FREERTOS_VAL_PX_CURRENT_TCB].address;
+
+	if (thread_id & 0x40000000)
+		tcb_address =  pxCurrentTCB_addr - (thread_id & 0x3fffffff);
+	else
+		tcb_address =  pxCurrentTCB_addr + thread_id;
+	
+	LOG_DEBUG("FreeRTOS: threadid %" PRIx64 " to tcb 0x%" PRIx64, thread_id, tcb_address);
+
+	return tcb_address;
+}
+
+/*******************************************************************************
+ * 	   offset = tcb_address - pxCurrentTCB
+ * 	   if offset < 0 ; threadid = offset
+ * 	   else ; threadid = offset | 0x40000000
+ * 	   so,bit 30 is used to indicate the offset is negative or positive
+ *******************************************************************************/
+static threadid_t tcb_address_to_threadid(struct rtos *rtos, uint32_t tcb_address)
+{
+	symbol_address_t pxCurrentTCB_addr = 0;
+	threadid_t thread_id = -1;
+
+	if (!rtos)
+		return thread_id;
+
+	if (tcb_address == 0)
+		return thread_id;
+
+	if (rtos->symbols[FREERTOS_VAL_PX_CURRENT_TCB].address == 0)
+		return thread_id;	
+
+	pxCurrentTCB_addr = rtos->symbols[FREERTOS_VAL_PX_CURRENT_TCB].address;
+
+	if (tcb_address < pxCurrentTCB_addr)
+		thread_id =  (threadid_t)((pxCurrentTCB_addr - tcb_address) | 0x40000000);
+	else
+		thread_id = (threadid_t)(tcb_address - pxCurrentTCB_addr) ;
+
+	LOG_DEBUG("FreeRTOS: tcb 0x%" PRIx32 " to threadid 0x%" PRIx64,tcb_address, thread_id);
+
+	return thread_id;
+}
+
+
 static int freertos_tda4_r5_stack_read(struct target* target,
                             const struct rtos_register_stacking* stacking,
                             int64_t stack_ptr,
@@ -230,15 +296,19 @@ static int freertos_tda4_r5_stack_read(struct target* target,
 
 	for(int i = 0; i < stacking->num_output_registers; ++i)
 	{
+		int offset = stacking->register_offsets[i].offset;
 		(*reg_list)[i].number = stacking->register_offsets[i].number;
 		(*reg_list)[i].size = stacking->register_offsets[i].width_bits;
 
-		int offset = stacking->register_offsets[i].offset + num_fpu_regs * 4;
-
-		if(offset == -2)
-			buf_cpy(&new_stack_ptr, (*reg_list)[i].value, (*reg_list)[i].size);
-		else if(offset != -1)
+		if(offset == -2)/* get sp */
+		{
+			 buf_cpy(&new_stack_ptr, (*reg_list)[i].value, (*reg_list)[i].size);
+		}
+		else if(offset != -1)/* get other registers */
+		{
+			offset += num_fpu_regs * 4;
 			buf_cpy(stack_data + offset, (*reg_list)[i].value, (*reg_list)[i].size);
+		}
 	}
 
 	free(stack_data);
@@ -297,10 +367,14 @@ static int freertos_update_threads(struct rtos *rtos)
 		LOG_ERROR("Error reading current thread in FreeRTOS thread list");
 		return retval;
 	}
-	rtos->current_thread = pointer_casts_are_bad;
+	rtos->current_thread = tcb_address_to_threadid(rtos, pointer_casts_are_bad);
 	LOG_DEBUG("FreeRTOS: Read pxCurrentTCB at 0x%" PRIx64 ", value 0x%" PRIx64,
 										rtos->symbols[FREERTOS_VAL_PX_CURRENT_TCB].address,
-										rtos->current_thread);
+										(threadid_t)pointer_casts_are_bad);
+	if(rtos->current_thread == -1) {
+		LOG_ERROR("Error reading current thread in FreeRTOS thread list");
+		return -2;
+	}
 
 	/* read scheduler running */
 	uint32_t scheduler_running;
@@ -440,10 +514,16 @@ static int freertos_update_threads(struct rtos *rtos)
 				free(list_of_lists);
 				return retval;
 			}
-			rtos->thread_details[tasks_found].threadid = pointer_casts_are_bad;
+			rtos->thread_details[tasks_found].threadid = tcb_address_to_threadid(rtos, pointer_casts_are_bad);
 			LOG_DEBUG("FreeRTOS: Read Thread ID at 0x%" PRIx32 ", value 0x%" PRIx64,
 										list_elem_ptr + param->list_elem_content_offset,
 										rtos->thread_details[tasks_found].threadid);
+
+			if(rtos->thread_details[tasks_found].threadid == -1) {
+				LOG_ERROR("Error reading thread list item object in FreeRTOS thread list");
+				free(list_of_lists);
+				return -2;
+			}
 
 			/* get thread name */
 
@@ -452,7 +532,7 @@ static int freertos_update_threads(struct rtos *rtos)
 
 			/* Read the thread name */
 			retval = target_read_buffer(rtos->target,
-					rtos->thread_details[tasks_found].threadid + param->thread_name_offset,
+					pointer_casts_are_bad + param->thread_name_offset,
 					FREERTOS_THREAD_NAME_STR_SIZE,
 					(uint8_t *)&tmp_str);
 			if (retval != ERROR_OK) {
@@ -462,7 +542,7 @@ static int freertos_update_threads(struct rtos *rtos)
 			}
 			tmp_str[FREERTOS_THREAD_NAME_STR_SIZE-1] = '\x00';
 			LOG_DEBUG("FreeRTOS: Read Thread Name at 0x%" PRIx64 ", value '%s'",
-										rtos->thread_details[tasks_found].threadid + param->thread_name_offset,
+										(threadid_t)pointer_casts_are_bad + param->thread_name_offset,
 										tmp_str);
 
 			if (tmp_str[0] == '\x00')
@@ -512,6 +592,7 @@ static int freertos_get_thread_reg_list(struct rtos *rtos, int64_t thread_id,
 	int retval;
 	const struct freertos_params *param;
 	int64_t stack_ptr = 0;
+	threadid_t tcb_address = 0;
 
 	if (!rtos)
 		return -1;
@@ -521,13 +602,15 @@ static int freertos_get_thread_reg_list(struct rtos *rtos, int64_t thread_id,
 
 	if (!rtos->rtos_specific_params)
 		return -1;
-
+	tcb_address = threadid_to_tcb_address(rtos, thread_id);
+	if (tcb_address == 0)
+		return -2;
 	param = (const struct freertos_params *) rtos->rtos_specific_params;
 
 	/* Read the stack pointer */
 	uint32_t pointer_casts_are_bad;
 	retval = target_read_u32(rtos->target,
-			thread_id + param->thread_stack_offset,
+			tcb_address + param->thread_stack_offset,
 			&pointer_casts_are_bad);
 	if (retval != ERROR_OK) {
 		LOG_ERROR("Error reading stack frame from FreeRTOS thread");
@@ -535,7 +618,7 @@ static int freertos_get_thread_reg_list(struct rtos *rtos, int64_t thread_id,
 	}
 	stack_ptr = pointer_casts_are_bad;
 	LOG_DEBUG("FreeRTOS: Read stack pointer at 0x%" PRIx64 ", value 0x%" PRIx64,
-										thread_id + param->thread_stack_offset,
+										tcb_address + param->thread_stack_offset,
 										stack_ptr);
 
 	/* Check for armv7m with *enabled* FPU, i.e. a Cortex-M4F */
