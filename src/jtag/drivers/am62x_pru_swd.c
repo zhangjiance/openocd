@@ -56,9 +56,13 @@ static void commit_all_ops(void);  /* forward declaration */
 
 static volatile dap_op_t *alloc_op(void)
 {
-    /* Preemptive flush: when 48 ops queued, drain before queue fills (64 max).
-     * This overlaps PRU processing with ARM queue setup, reducing idle gaps. */
-    if (pending_count >= 48) {
+    /* Check if queue is full — wait for PRU to drain if needed.
+     * No preemptive flush: all ops committed at once in pru_run()
+     * to minimize doorbell round-trips (key for bulk read throughput). */
+    uint32_t next_tail = (local_tail + 1) % QUEUE_SIZE;
+    
+    if (next_tail == ctrl->queue_head) {
+        /* Queue full — ring doorbell to let PRU drain it */
         commit_all_ops();
         __sync_synchronize();
         ctrl->doorbell = 1;
@@ -66,22 +70,19 @@ static volatile dap_op_t *alloc_op(void)
         int64_t deadline = timeval_ms() + PRU_TIMEOUT_MS;
         while (ctrl->doorbell) {
             if (timeval_ms() >= deadline) {
-                LOG_ERROR("alloc_op: flush timeout");
+                LOG_ERROR("alloc_op: drain timeout");
                 return NULL;
             }
         }
         __sync_synchronize();
         local_tail = ctrl->queue_head;
         pending_count = 0;
-    }
-    
-    /* Check if queue is full */
-    uint32_t next_tail = (local_tail + 1) % QUEUE_SIZE;
-    uint32_t current_head = ctrl->queue_head;
-    
-    if (next_tail == current_head) {
-        LOG_ERROR("Queue full after preemptive flush");
-        return NULL;
+        next_tail = (local_tail + 1) % QUEUE_SIZE;
+        
+        if (next_tail == ctrl->queue_head) {
+            LOG_ERROR("Queue still full after drain");
+            return NULL;
+        }
     }
     
     /* Return pointer to DRAM slot (zero-copy) */
@@ -335,7 +336,6 @@ static int pru_run(struct adiv5_dap *dap)
         }
     }
     
-    /* Reset pending count */
     pending_count = 0;
     
     return ERROR_OK;
