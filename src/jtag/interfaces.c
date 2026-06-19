@@ -172,5 +172,8 @@ struct adapter_driver *adapter_drivers[] = {
 #if BUILD_AM62X_PRU_SWD == 1
 			&am62x_pru_swd_adapter_driver,
 #endif
+#if BUILD_AM62X_PRU_SWD == 1
+			&am62x_pru_swd_adapter_driver,
+#endif
 		NULL,
 };

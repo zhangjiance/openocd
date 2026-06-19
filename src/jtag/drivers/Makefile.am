@@ -93,6 +93,9 @@ endif
 if AMTJTAGACCEL
 DRIVERFILES += %D%/amt_jtagaccel.c
 endif
+if AM62X_PRU_SWD
+DRIVERFILES += %D%/am62x_pru_swd.c
+endif
 if EP93XX
 DRIVERFILES += %D%/ep93xx.c
 endif
