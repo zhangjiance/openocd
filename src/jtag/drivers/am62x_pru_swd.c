@@ -45,6 +45,8 @@ enum { MB_CMD=0, MB_PARAM=1, MB_WDATA=2, MB_RESV=3,
 #define CMD_IDLE       5
 #define CMD_ABORT      6
 #define CMD_CONNECT    7
+#define CMD_BATCH       8
+#define BATCH_MAX       15
 /* Note: SWITCH seq uses separate CMD_LR / CMD_J2S */
 
 #define ACK_OK    1
@@ -60,6 +62,10 @@ static uint32_t db_seq;
 static int queued_retval = ERROR_OK;
 static int speed_coeff = 55000, speed_offset;
 static unsigned int jtag_delay = 55;
+
+/* Batch: buffer commands into seq_buf (3 words each), flush via CMD_BATCH */
+static uint32_t batch_cnt;
+static uint32_t *batch_ptr[BATCH_MAX];  /* return pointers for reads */
 
 /* ---- mailbox ---- */
 static int pru_cmd(uint32_t cmd, uint32_t param, uint32_t wdata)
@@ -87,6 +93,27 @@ static int pru_cmd(uint32_t cmd, uint32_t param, uint32_t wdata)
     return (mb[MB_STATUS] == 0) ? ERROR_OK : ERROR_FAIL;
 }
 
+/* ---- batch ---- */
+static void batch_add(uint32_t type, uint32_t a1, uint32_t a2, uint32_t *rp)
+{
+    if (batch_cnt >= BATCH_MAX) return;
+    uint32_t off = 17 + batch_cnt * 3;
+    mb[off] = type; mb[off + 1] = a1; mb[off + 2] = a2;
+    batch_ptr[batch_cnt] = rp;
+    batch_cnt++;
+}
+static void batch_flush(void)
+{
+    if (batch_cnt == 0) return;
+    if (pru_cmd(CMD_BATCH, batch_cnt, 0) == ERROR_OK) {
+        for (uint32_t i = 0; i < batch_cnt; i++) {
+            uint32_t off = 17 + i * 3;
+            if (batch_ptr[i]) *batch_ptr[i] = mb[off];
+        }
+    }
+    batch_cnt = 0;
+}
+
 /* ---- swd_driver ---- */
 static int pru_swd_init(void) { return ERROR_OK; }
 
@@ -104,15 +131,6 @@ static int pru_swd_switch_seq(enum swd_special_seq seq)
     return ret;
 }
 
-static void clear_sticky(void)
-{
-    /* Write DP_ABORT to clear sticky error flags.
-     * Do NOT set DAPABORT — it aborts pending AP transactions and can
-     * leave the DP in a state that rejects subsequent operations. */
-    uint8_t cmd = swd_cmd(false, false, DP_ABORT);
-    pru_cmd(CMD_SWD_WRITE, cmd | SWD_CMD_START | SWD_CMD_PARK,
-            STKCMPCLR | STKERRCLR | WDERRCLR | ORUNERRCLR);  /* = 0x0F */
-}
 
 static void pru_swd_read_reg(uint8_t cmd, uint32_t *value, uint32_t ap_delay)
 {
@@ -127,51 +145,26 @@ static void pru_swd_read_reg(uint8_t cmd, uint32_t *value, uint32_t ap_delay)
         return;
     }
 
-    int64_t timeout = timeval_ms() + 500;
-    for (int retry = 0; ; retry++) {
-        int ret = pru_cmd(CMD_SWD_READ, cmd, ap_delay);
-        if (ret == ERROR_OK) {
-            if (value) *value = mb[MB_RDATA];
-            return;
-        }
-        uint32_t ack = mb[MB_ACK] & 0x7;
-        if (ack == SWD_ACK_WAIT && timeval_ms() < timeout) {
-            clear_sticky();
-            if (retry > 20) alive_sleep(1);
-            continue;
-        }
-        queued_retval = swd_ack_to_error_code((uint8_t)ack);
-        return;
-    }
+    /* Batch reads — flush and restart when full */
+    if (batch_cnt >= BATCH_MAX)
+        batch_flush();
+    batch_add(CMD_SWD_READ, cmd, ap_delay, value);
 }
 
 static void pru_swd_write_reg(uint8_t cmd, uint32_t value, uint32_t ap_delay)
 {
-    if (queued_retval != ERROR_OK)
-        return;
+    if (queued_retval != ERROR_OK) return;
+    batch_flush();  /* flush pending reads before write (write changes AP state) */
     cmd |= SWD_CMD_START | SWD_CMD_PARK;
-    bool check_ack = swd_cmd_returns_ack(cmd);
-
-    int64_t timeout = timeval_ms() + 500;
-    for (int retry = 0; ; retry++) {
-        int ret = pru_cmd(CMD_SWD_WRITE, cmd, value);
-        if (ret == ERROR_OK)
-            return;
-        uint32_t ack = mb[MB_ACK] & 0x7;
-        if (check_ack && ack == SWD_ACK_WAIT && timeval_ms() < timeout) {
-            clear_sticky();
-            if (retry > 20) alive_sleep(1);
-            continue;
-        }
-        if (check_ack)
-            queued_retval = swd_ack_to_error_code((uint8_t)ack);
-        return;
-    }
+    int ret = pru_cmd(CMD_SWD_WRITE, cmd, value);
+    if (ret != ERROR_OK && swd_cmd_returns_ack(cmd))
+        queued_retval = swd_ack_to_error_code((uint8_t)(mb[MB_ACK] & 0x7));
 }
 
 static int pru_swd_run(void)
 {
-    pru_cmd(CMD_IDLE, 8, 0);  /* 8 idle cycles to flush AP */
+    batch_flush();  /* flush pending reads */
+    pru_cmd(CMD_IDLE, 8, 0);
     int ret = queued_retval;
     queued_retval = ERROR_OK;
     return ret;
