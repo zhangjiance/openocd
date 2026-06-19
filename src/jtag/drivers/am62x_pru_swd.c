@@ -46,7 +46,7 @@ enum { MB_CMD=0, MB_PARAM=1, MB_WDATA=2, MB_RESV=3,
 #define CMD_ABORT      6
 #define CMD_CONNECT    7
 #define CMD_BATCH       8
-#define BATCH_MAX       15
+#define BATCH_MAX        15   /* 3 words per sub-cmd, 47/3=15 */
 /* Note: SWITCH seq uses separate CMD_LR / CMD_J2S */
 
 #define ACK_OK    1
@@ -138,14 +138,23 @@ static void pru_swd_read_reg(uint8_t cmd, uint32_t *value, uint32_t ap_delay)
         return;
     cmd |= SWD_CMD_START | SWD_CMD_PARK;
 
-    /* Use cached RDBUFF if PRU auto-read it after last AP read */
+    /* Use cached RDBUFF if available */
     if (!(cmd & SWD_CMD_APNDP) && ((cmd >> 3) & 3) == 3 && (mb[MB_FLAGS] & 1)) {
         if (value) *value = mb[MB_RDBUFF];
         mb[MB_FLAGS] = 0;
         return;
     }
 
-    /* Batch reads — flush and restart when full */
+    /* RDBUFF reads must go immediately (flush batch first) */
+    if (!(cmd & SWD_CMD_APNDP) && ((cmd >> 3) & 3) == 3) {
+        batch_flush();
+        int ret = pru_cmd(CMD_SWD_READ, cmd, ap_delay);
+        if (ret == ERROR_OK) { if (value) *value = mb[MB_RDATA]; return; }
+        queued_retval = swd_ack_to_error_code((uint8_t)(mb[MB_ACK] & 0x7));
+        return;
+    }
+
+    /* Batch all other reads — flush and restart when full */
     if (batch_cnt >= BATCH_MAX)
         batch_flush();
     batch_add(CMD_SWD_READ, cmd, ap_delay, value);
