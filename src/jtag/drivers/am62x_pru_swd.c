@@ -68,20 +68,22 @@ static int pru_cmd(uint32_t cmd, uint32_t param, uint32_t wdata)
     mb[MB_CMD]   = cmd;
     mb[MB_PARAM] = param;
     mb[MB_WDATA] = wdata;
-    __sync_synchronize();
     if (++db_seq == 0) db_seq = 1;
     mb[MB_DOORBELL] = db_seq;
     __sync_synchronize();
 
+    /* Fast-poll without syscall for first ~100us, then check timeout */
+    for (int fast = 0; fast < 100000; fast++) {
+        if (mb[MB_DOORBELL] == 0)
+            return (mb[MB_STATUS] == 0) ? ERROR_OK : ERROR_FAIL;
+    }
+    /* Slow path with timeout */
     int64_t dl = timeval_ms() + PRU_TIMEOUT_MS;
     while (mb[MB_DOORBELL] != 0)
         if (timeval_ms() >= dl) {
             LOG_ERROR("PRU cmd %" PRIu32 " timeout", cmd);
             return ERROR_TIMEOUT_REACHED;
         }
-    LOG_DEBUG("PRU cmd=%" PRIu32 " param=0x%02" PRIx32 " wdata=0x%08" PRIx32
-              " -> rdata=0x%08" PRIx32 " ack=%" PRIu32 " status=%" PRIu32,
-              cmd, param, wdata, mb[MB_RDATA], mb[MB_ACK], mb[MB_STATUS]);
     return (mb[MB_STATUS] == 0) ? ERROR_OK : ERROR_FAIL;
 }
 
