@@ -46,7 +46,7 @@ enum { MB_CMD=0, MB_PARAM=1, MB_WDATA=2, MB_RESV=3,
 #define CMD_ABORT      6
 #define CMD_CONNECT    7
 #define CMD_BATCH       8
-#define BATCH_MAX        15   /* 3 words per sub-cmd, 47/3=15 */
+#define BATCH_MAX        290  /* 3 words/sub-cmd, uses free DRAM 0x1100-0x1EFF (~3.5KB) */
 /* Note: SWITCH seq uses separate CMD_LR / CMD_J2S */
 
 #define ACK_OK    1
@@ -76,7 +76,7 @@ static int pru_cmd(uint32_t cmd, uint32_t param, uint32_t wdata)
     mb[MB_WDATA] = wdata;
     if (++db_seq == 0) db_seq = 1;
     mb[MB_DOORBELL] = db_seq;
-    __sync_synchronize();
+    __asm__ volatile("dmb ishst" ::: "memory");
 
     /* Fast-poll without syscall for first ~100us, then check timeout */
     for (int fast = 0; fast < 100000; fast++) {
@@ -235,7 +235,7 @@ static int am62x_init(void)
     mb[MB_DOORBELL] = 0;
     mb[MB_SPEED] = jtag_delay;
     db_seq = 1;
-    __sync_synchronize();
+    __asm__ volatile("dmb ishst" ::: "memory");
     LOG_INFO("PRU DRAM mailbox at phys 0x%08x", PRU_DRAM_BASE + MAILBOX_OFFSET);
     return ERROR_OK;
 }
