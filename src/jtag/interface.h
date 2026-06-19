@@ -373,6 +373,7 @@ int adapter_poll_trace(uint8_t *buf, size_t *size);
 
 // Keep in alphabetic order this list of drivers
 extern struct adapter_driver am335xgpio_adapter_driver;
+extern struct adapter_driver am62x_pru_swd_adapter_driver;
 extern struct adapter_driver amt_jtagaccel_adapter_driver;
 extern struct adapter_driver angie_adapter_driver;
 extern struct adapter_driver armjtagew_adapter_driver;
