@@ -35,7 +35,7 @@
 /* Mailbox word offsets from mailbox base */
 enum { MB_CMD=0, MB_PARAM=1, MB_WDATA=2, MB_RESV=3,
        MB_RDATA=4, MB_ACK=5, MB_STATUS=6, MB_SPEED=7,
-       MB_DOORBELL=16 };
+       MB_RDBUFF=9, MB_FLAGS=10, MB_DOORBELL=16 };
 
 /* Commands matching PRU firmware (main.asm) */
 #define CMD_SWD_READ   1
@@ -119,6 +119,13 @@ static void pru_swd_read_reg(uint8_t cmd, uint32_t *value, uint32_t ap_delay)
     if (queued_retval != ERROR_OK)
         return;
     cmd |= SWD_CMD_START | SWD_CMD_PARK;
+
+    /* Use cached RDBUFF if PRU auto-read it after last AP read */
+    if (!(cmd & SWD_CMD_APNDP) && ((cmd >> 3) & 3) == 3 && (mb[MB_FLAGS] & 1)) {
+        if (value) *value = mb[MB_RDBUFF];
+        mb[MB_FLAGS] = 0;
+        return;
+    }
 
     int64_t timeout = timeval_ms() + 500;
     for (int retry = 0; ; retry++) {
