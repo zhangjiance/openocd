@@ -1,0 +1,1 @@
+/home/zhangjiance/Code/open-pru/examples/am62x_swd/firmware/dram_layout.h
