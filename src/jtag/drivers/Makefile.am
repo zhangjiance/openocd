@@ -68,6 +68,12 @@ endif
 if DUMMY
 DRIVERFILES += %D%/dummy.c
 endif
+if AM62X_PRU_SWD
+DRIVERFILES += %D%/am62x_pru_swd.c
+endif
+if DMEM
+DRIVERFILES += %D%/dmem.c
+endif
 if FTDI
 DRIVERFILES += %D%/ftdi.c %D%/mpsse.c
 endif
