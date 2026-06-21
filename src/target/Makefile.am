@@ -35,6 +35,8 @@ if HAVE_CAPSTONE
 %C%_libtarget_la_CPPFLAGS += $(CAPSTONE_CFLAGS)
 %C%_libtarget_la_LIBADD += $(CAPSTONE_LIBS)
 %C%_libtarget_la_SOURCES += %D%/oocd_capstone.c
+else
+%C%_libtarget_la_SOURCES += %D%/oocd_capstone_stub.c
 endif
 
 TARGET_CORE_SRC = \

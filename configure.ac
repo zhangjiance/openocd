@@ -740,6 +740,45 @@ AM_CONDITIONAL([HLADAPTER_STLINK], [test "x$enable_stlink" != "xno"])
 AM_CONDITIONAL([HLADAPTER_ICDI], [test "x$enable_ti_icdi" != "xno"])
 AM_CONDITIONAL([HLADAPTER_NULINK], [test "x$enable_nulink" != "xno"])
 
+# Drivers compiled unconditionally in Makefile.am — provide BUILD_* stubs
+AC_DEFINE([USE_GCOV], [0], [0 stub.])
+AC_DEFINE([BUILD_FTDI], [0], [0 stub.])
+AC_DEFINE([BUILD_FTDI_CJTAG], [0], [0 stub.])
+AC_DEFINE([BUILD_FT232R], [0], [0 stub.])
+AC_DEFINE([BUILD_STLINK_USB], [0], [0 stub.])
+AC_DEFINE([BUILD_CMSIS_DAP_USB], [0], [0 stub.])
+AC_DEFINE([BUILD_CMSIS_DAP_HID], [0], [0 stub.])
+AC_DEFINE([BUILD_CMSIS_DAP_TCP], [0], [0 stub.])
+AC_DEFINE([BUILD_CMSIS_DAP_USB_HID], [0], [0 stub.])
+AC_DEFINE([BUILD_CMSIS_DAP_USB_BULK], [0], [0 stub.])
+AC_DEFINE([BUILD_JLINK], [0], [0 stub.])
+AC_DEFINE([BUILD_HLADAPTER_STLINK], [0], [0 stub.])
+AC_DEFINE([BUILD_HLADAPTER_ICDI], [0], [0 stub.])
+AC_DEFINE([BUILD_HLADAPTER_NULINK], [0], [0 stub.])
+AC_DEFINE([BUILD_ANGIE], [0], [0 stub.])
+AC_DEFINE([BUILD_ARMJTAGEW], [0], [0 stub.])
+AC_DEFINE([BUILD_BUS_PIRATE], [0], [0 stub.])
+AC_DEFINE([BUILD_CH347], [0], [0 stub.])
+AC_DEFINE([BUILD_CKLINK], [0], [0 stub.])
+AC_DEFINE([BUILD_DUMMY], [0], [0 stub.])
+AC_DEFINE([BUILD_ESP_USB_JTAG], [0], [0 stub.])
+AC_DEFINE([BUILD_KITPROG], [0], [0 stub.])
+AC_DEFINE([BUILD_LINUXGPIOD], [0], [0 stub.])
+AC_DEFINE([BUILD_LINUXSPIDEV], [0], [0 stub.])
+AC_DEFINE([BUILD_OPENDOUS], [0], [0 stub.])
+AC_DEFINE([BUILD_OPENJTAG], [0], [0 stub.])
+AC_DEFINE([BUILD_OSBDM], [0], [0 stub.])
+AC_DEFINE([BUILD_PRESTO], [0], [0 stub.])
+AC_DEFINE([BUILD_RLINK], [0], [0 stub.])
+AC_DEFINE([BUILD_ULINK], [0], [0 stub.])
+AC_DEFINE([BUILD_USBPROG], [0], [0 stub.])
+AC_DEFINE([BUILD_USB_BLASTER], [0], [0 stub.])
+AC_DEFINE([BUILD_USB_BLASTER_2], [0], [0 stub.])
+AC_DEFINE([BUILD_VSLLINK], [0], [0 stub.])
+AC_DEFINE([BUILD_XDS110], [0], [0 stub.])
+AC_DEFINE([BUILD_XLNX_XVC], [0], [0 stub.])
+AC_DEFINE([BUILD_XVC], [0], [0 stub.])
+
 AS_IF([test "x$enable_jlink" != "xno"], [
   AS_IF([test "x$use_internal_libjaylink" = "xyes"], [
     AS_IF([test -f "$srcdir/src/jtag/drivers/libjaylink/configure.ac"], [
@@ -869,6 +908,8 @@ AC_SUBST(EXTRA_DIST_NEWS, ["$(echo $srcdir/NEWS-*)"])
 
 AC_CONFIG_FILES([
   Makefile
+  testing/Makefile
+  testing/tcl_commands/Makefile
 ])
 AC_OUTPUT
 

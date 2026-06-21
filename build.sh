@@ -13,6 +13,7 @@ echo "=== configure ==="
     --enable-am62x-pru-swd \
     --enable-dmem \
     --host=aarch64-linux-gnu \
+    --disable-werror \
     --prefix="$(pwd)/install"
 
 echo "=== build ==="
